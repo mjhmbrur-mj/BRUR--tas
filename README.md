@@ -7,8 +7,8 @@ written feedback. Teachers see only their own feedback — never who gave it.
 Best Teacher per department + University Top 10.
 
 **Hosting cost: ৳0 / $0** on GitHub Pages and Firebase's Spark plan, within
-their free quotas. Firebase handles Google sign-in and profiles; ratings
-and feedback are still browser-local in this migration step.
+their free quotas. Firebase handles student registration, Google sign-in
+and profiles; ratings and feedback are still browser-local in this migration step.
 
 ---
 
@@ -19,8 +19,8 @@ and feedback are still browser-local in this migration step.
 | `index.html` | The whole site — Home, All Departments, All Teachers, Top 10, teacher pages, Profile |
 | `styles.css` | Navy & white premium design, responsive for mobile / tablet / PC |
 | `app.js` | All logic: sign-in, rating, ranking, privacy rules, admin |
-| `firebase-auth.js` | Firebase Google sign-in and Firestore profile storage |
-| `firestore.rules` | Owner-only profile access; all other database access is denied |
+| `firebase-auth.js` | Firebase student registration, Google sign-in and Firestore profile storage |
+| `firestore.rules` | Owner-only student information and profile access; all other database access is denied |
 | `data.js` | **216 real teachers, 22 departments, 6 faculties** — scraped from brur.ac.bd on 2026-12-09 |
 | `data/teachers.json` | Same teacher list as JSON (source of truth) |
 | `data/teachers.csv` | Same teacher list as CSV, for easy editing in Excel / Sheets |
@@ -84,10 +84,12 @@ The included `.github/workflows/deploy.yml` also works if you prefer
 GitHub Actions, but the Branch method above is enough.
 
 Before using sign-in, in Firebase Console open **Authentication → Sign-in
-method → Google** and enable it. Under **Authentication → Settings →
+method** and enable both **Google** and **Anonymous**. Anonymous sign-in is
+used only to save a student's submitted information before linking Google.
+Under **Authentication → Settings →
 Authorized domains**, add `localhost` for local testing and your deployed
 hostname for the live site. In **Firestore Database → Rules**, publish the
-contents of `firestore.rules` to enable profile registration and loading.
+contents of `firestore.rules` to enable registration and profile loading.
 Keep the project on the Spark plan; stay within Firebase's free quotas.
 
 ### Option B — Run on your own computer (test before uploading)
@@ -114,12 +116,14 @@ you cannot see any written feedback.
 
 ### As a student — Google sign-in
 1. Click **Sign in → Student**.
-2. Click **Continue with Google** and choose your Google account.
-   No separate email verification or university email roster check is required.
-3. Complete the mandatory form: Full Name, Department (dropdown of 22),
+2. Complete and submit the mandatory form: Full Name, Department (dropdown of 22),
    Student ID, Current Year (1st–4th), Current Semester (1st/2nd),
-   Session (e.g. `2023-24`).
-4. Submit to save your profile and open your dashboard. Only your profile
+   Session (e.g. `2023-24`). The submitted information is saved privately
+   in the Firestore `students info` collection using an anonymous Firebase account.
+3. After the save succeeds, choose **Continue with Google**. Google is linked
+   to that same Firebase account; the app then creates your student profile.
+   No separate email verification or university email roster check is required.
+4. Open your dashboard. Only your profile
    photo can be edited; your department is locked.
 5. Go to your department, open a teacher, pick a score 1–10, write
    Positive / Negative / Where to improve, and submit.
@@ -158,8 +162,8 @@ ratings + users as JSON.
 
 ## Features — final list (as you finalised it)
 
-1. **Registration / login** — Firebase Google sign-in for students and
-   teachers; student profile form and teacher's exact verified BRUR email.
+1. **Registration / login** — students submit their information before
+   linking Google; teachers use their exact verified BRUR email.
    One email = one account, never both roles.
 2. **3 main pages** — Home, All Departments, All Teachers (+ Profile
    and individual teacher pages).

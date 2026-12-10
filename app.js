@@ -116,23 +116,44 @@ document.addEventListener('DOMContentLoaded', async ()=>{
   $('#authClose').onclick=closeAuth;
   $('#genericClose').onclick=()=>{ $('#genericModal').hidden=true; };
   $('#adminBtn').onclick=openAdmin;
-  const pendingStudentRedirect=window.brurFirebaseAuth?.hasPendingStudentRedirect();
+  const pendingStudentRedirectMode=window.brurFirebaseAuth?.getPendingStudentRedirectMode();
   try{
-    if(pendingStudentRedirect){
+    if(pendingStudentRedirectMode){
       const identity=await window.brurFirebaseAuth.consumeStudentRedirectIdentity();
-      if(identity) await completeStudentSignIn(identity);
+      if(identity&&pendingStudentRedirectMode==='existing') await completeExistingStudentSignIn(identity);
+      else if(identity) await completeStudentSignIn(identity);
       else{
         openAuth('student');
         showAuthFailure('Google sign-in failed',new Error('Google did not return a completed sign-in. Please try again.'));
       }
     }else{
       const identity=await window.brurFirebaseAuth.getCurrentIdentity();
-      if(identity) cloudUser=await window.brurFirestoreApi.getProfile(identity.uid);
+      if(identity){
+        const existing=await window.brurFirestoreApi.getProfile(identity.uid);
+        if(existing){
+          cloudUser=existing;
+          if(existing.role==='student'){
+            const studentInfo=await window.brurFirestoreApi.getStudentInfo(identity.uid);
+            if(studentInfo?.status==='pending_google'){
+              await window.brurFirestoreApi.completeStudentInfo(identity.uid,identity.email);
+            }
+          }
+        }else{
+          const studentInfo=await window.brurFirestoreApi.getStudentInfo(identity.uid);
+          if(studentInfo&&(studentInfo.status==='pending_google'||studentInfo.status==='registered')){
+            await completeStudentSignIn(identity,existing,studentInfo);
+          }
+        }
+      }
     }
   }catch(error){
     console.error('Unable to load the Firebase profile.', error);
-    if(pendingStudentRedirect){
-      openAuth('student');
+    if(pendingStudentRedirectMode){
+      if(pendingStudentRedirectMode==='link'&&error?.code==='auth/credential-already-in-use'){
+        renderStudentGoogle();
+      }else{
+        openAuth('student');
+      }
       showAuthFailure('Google sign-in failed',error);
     }else{
       toast('Could not load your profile from Firestore. Check the Firestore security rules.');
@@ -236,7 +257,7 @@ function viewHome(){
   <section class="home-how home-reveal">
     <div><span class="home-section-kicker">Simple and focused</span><h2>Make every rating useful.</h2></div>
     <div class="home-step-grid">
-      <div class="home-step"><span>01</span><p>Sign in with your Google account.</p></div>
+      <div class="home-step"><span>01</span><p>Submit your student information, then connect Google.</p></div>
       <div class="home-step"><span>02</span><p>Choose a teacher in your department.</p></div>
       <div class="home-step"><span>03</span><p>Share a rating and constructive feedback.</p></div>
     </div>
@@ -252,8 +273,8 @@ function viewHome(){
       <details class="guideline-card">
         <summary><span class="guideline-icon" aria-hidden="true">🎓</span><span class="guideline-summary-copy"><strong>Student Guidelines</strong><small>9 rules for fair student feedback</small></span><span class="guideline-chevron" aria-hidden="true"></span></summary>
         <div class="guideline-body"><ol>
-          <li>Sign in using a valid Google account.</li>
-          <li>Provide your real name, department, student ID, current year and semester during registration.</li>
+          <li>Submit your real name, department, student ID, current year, semester and session first.</li>
+          <li>After the information is saved, link your account using Google.</li>
           <li>You may rate only teachers in your registered department.</li>
           <li>You may rate each teacher once per calendar year.</li>
           <li>Rate honestly using the scale of 1–10.</li>
@@ -584,11 +605,11 @@ let authState={};
 window.openAuth=function(role){
   authState={};
   const body=$('#authBody');
-  if(role==='student') return renderStudentGoogle(body);
+  if(role==='student') return renderStudentForm();
   if(role==='teacher') return renderTeacherPick(body);
   body.innerHTML=`<h2>Sign in to BRUR-TAS</h2><p class="muted">Choose your role. One email can have only one account.</p>
   <div class="role-pick">
-    <button class="role-card" onclick="openAuth('student')"><span class="role-icon" aria-hidden="true">🎓</span><span class="role-card-copy"><b>Student</b><span class="muted">Sign in with Google, then complete your profile.</span></span></button>
+    <button class="role-card" onclick="openAuth('student')"><span class="role-icon" aria-hidden="true">🎓</span><span class="role-card-copy"><b>Student</b><span class="muted">Submit your information first, then connect Google.</span></span></button>
     <button class="role-card" onclick="openAuth('teacher')"><span class="role-icon" aria-hidden="true">👩‍🏫</span><span class="role-card-copy"><b>Teacher</b><span class="muted">Use your listed BRUR profile and verified @brur.ac.bd Google account.</span></span></button>
   </div>
   <p class="small muted">Guests can browse everything public without signing in. Only signed-in students can rate.</p>`;
@@ -605,29 +626,25 @@ function emailTaken(email, role){
   return u ? u.role : null;
 }
 
-/* Student: Google sign-in -> mandatory profile form */
-function renderStudentGoogle(body){
-  body.innerHTML=`<h2>Student sign-in</h2>
-  <p class="muted">Sign in with your Google account, then complete your student profile.</p>
-  <div style="margin-top:14px"><button class="btn block google-signin-btn" onclick="studentGoogleNext()">${googleLogo()}<span>Continue with Google</span></button></div>
-  `;
-  $('#authModal').hidden=false;
-}
+/* Student: save information first, then link it to Google. */
 function authErrorMessage(error){
   if(error?.code==='unavailable'||/client is offline/i.test(error?.message||'')){
     return 'The browser cannot reach Cloud Firestore. Check your internet connection and confirm an active Firestore database exists in Firebase project brur-ats, then retry.';
   }
   if(error?.code==='permission-denied'){
-    return 'Firestore rules are blocking this request. Publish the project Firestore rules before using profiles.';
+    return 'Firestore rules are blocking this request. Publish the project Firestore rules before using student information and profiles.';
   }
   if(error?.code==='auth/operation-not-allowed'){
-    return 'Google sign-in is disabled in Firebase. Enable Google under Authentication → Sign-in method.';
+    return 'A required sign-in provider is disabled. Enable Google and Anonymous under Authentication → Sign-in method.';
   }
   if(error?.code==='auth/unauthorized-domain'){
     return 'This website address is not authorized in Firebase. Add its hostname under Authentication → Settings → Authorized domains.';
   }
   if(error?.code==='auth/popup-blocked'){
     return 'The Google sign-in popup was blocked. Allow popups for this site and try again.';
+  }
+  if(error?.code==='auth/credential-already-in-use'){
+    return 'This Google account is already registered. Use the existing-account sign-in option below.';
   }
   if(error?.code==='auth/popup-closed-by-user') return 'Google sign-in was cancelled.';
   return error?.message||'Please try again.';
@@ -655,15 +672,72 @@ window.studentGoogleNext=async function(){
   }
   catch(error){ showAuthFailure('Google sign-in failed',error); return; }
 };
-async function completeStudentSignIn(identity){
-  authState={ role:'student', email:identity.email, uid:identity.uid };
-  renderStudentForm();
-  $('#authModal').hidden=false;
+async function completeStudentSignIn(identity, existing, studentInfo){
+  if(existing===undefined) existing=await window.brurFirestoreApi.getProfile(identity.uid);
+  if(studentInfo===undefined) studentInfo=await window.brurFirestoreApi.getStudentInfo(identity.uid);
+  if(existing){
+    if(existing.role!=='student'){
+      await window.brurFirebaseAuth.signOut();
+      openAuth('student');
+      showAuthFailure('Account already registered',new Error('This Google account is registered as a Teacher. Use Teacher sign-in.'));
+      return;
+    }
+    if(studentInfo?.status==='pending_google'){
+      await window.brurFirestoreApi.completeStudentInfo(identity.uid,identity.email);
+    }
+    window.brurFirestoreApi.clearStudentInfoDraft();
+    finishLogin(existing);
+    return;
+  }
+  if(!studentInfo||(studentInfo.status!=='pending_google'&&studentInfo.status!=='registered')){
+    throw new Error('Your saved student information was not found. Please submit the form again.');
+  }
+  const profile={
+    role:'student',
+    email:identity.email,
+    firebaseUid:identity.uid,
+    fullName:studentInfo.fullName,
+    departmentId:studentInfo.departmentId,
+    studentId:studentInfo.studentId,
+    year:studentInfo.year,
+    semester:studentInfo.semester,
+    session:studentInfo.session,
+    photo:null,
+    createdAt:studentInfo.createdAt
+  };
+  await window.brurFirestoreApi.createProfile(profile);
+  if(studentInfo.status==='pending_google'){
+    await window.brurFirestoreApi.completeStudentInfo(identity.uid,identity.email);
+  }
+  window.brurFirestoreApi.clearStudentInfoDraft();
+  finishLogin(profile);
+}
+async function completeExistingStudentSignIn(identity){
+  const existing=await window.brurFirestoreApi.getProfile(identity.uid);
+  if(existing?.role==='student'){
+    window.brurFirestoreApi.clearStudentInfoDraft();
+    finishLogin(existing);
+    return;
+  }
+  if(!existing){
+    const draft=window.brurFirestoreApi.getStudentInfoDraft();
+    if(draft){
+      const studentInfo=await window.brurFirestoreApi.saveRegisteredStudentInfo(draft,identity.email);
+      await completeStudentSignIn(identity,existing,studentInfo);
+      return;
+    }
+  }
+  window.brurFirestoreApi.clearStudentInfoDraft();
+  await window.brurFirebaseAuth.signOut();
+  openAuth('student');
+  const message=existing?.role==='teacher'
+    ? 'This Google account is registered as a Teacher. Use Teacher sign-in.'
+    : 'No student profile is linked to this Google account. Complete the information form first.';
+  showAuthFailure('Student account not found',new Error(message));
 }
 function renderStudentForm(){
   const body=$('#authBody');
-  body.innerHTML=`<h2>Complete your student profile</h2><p class="muted">All fields are mandatory. Your department will be locked after this.</p>
-  <p><strong>Google email:</strong> ${esc(authState.email)}</p>
+  body.innerHTML=`<h2>Student information</h2><p class="muted">Submit this required information first. You can continue with Google after it is saved.</p>
   <label>Full Name *</label><input id="sName" placeholder="Your full name">
   <label>Department *</label><select id="sDept"><option value="">Select your department…</option>${DEPARTMENTS.map(d=>`<option value="${d.id}">${esc(d.name)} — ${esc(d.faculty)}</option>`).join('')}</select>
   <label>Student ID *</label><input id="sId" placeholder="e.g. 220101001">
@@ -671,34 +745,39 @@ function renderStudentForm(){
   <label>Current Semester *</label><select id="sSem"><option value="">Select…</option><option>1st Semester</option><option>2nd Semester</option></select>
   <label>Session *</label><input id="sSession" placeholder="e.g. 2023-24">
   <p id="studentSubmitError" class="notice red" role="alert" hidden></p>
-  <div style="margin-top:16px"><button id="studentSubmitBtn" class="btn block" onclick="submitStudent()">Submit — continue to dashboard</button></div>`;
+  <div style="margin-top:16px"><button id="studentSubmitBtn" class="btn block" onclick="submitStudent()">Submit information</button></div>`;
+  $('#authModal').hidden=false;
 }
+function renderStudentGoogle(){
+  const body=$('#authBody');
+  body.innerHTML=`<h2>Information saved</h2>
+  <p class="notice green">Your information is saved privately. Continue with Google to finish student registration.</p>
+  <div style="margin-top:14px"><button class="btn block google-signin-btn" onclick="studentGoogleNext()">${googleLogo()}<span>Continue with Google</span></button></div>
+  <p class="small muted" style="text-align:center;margin:14px 0">Already registered?</p>
+  <button class="btn block soft" onclick="studentExistingGoogleLogin()">${googleLogo()}<span>Sign in to existing student account</span></button>`;
+  $('#authModal').hidden=false;
+}
+window.studentExistingGoogleLogin=async function(){
+  try{
+    if(!window.brurFirebaseAuth) throw new Error('Firebase is still loading. Please try again.');
+    await window.brurFirebaseAuth.signInExistingStudentWithGoogleRedirect();
+  }catch(error){ showAuthFailure('Google sign-in failed',error); }
+};
 window.submitStudent=async function(){
   const v=id=>($('#'+id)?.value||'').trim();
-  const data={ role:'student', email:authState.email, firebaseUid:authState.uid, fullName:v('sName'), departmentId:v('sDept'), studentId:v('sId'), year:v('sYear'), semester:v('sSem'), session:v('sSession'), photo:null, createdAt:Date.now() };
+  const data={ fullName:v('sName'), departmentId:v('sDept'), studentId:v('sId'), year:v('sYear'), semester:v('sSem'), session:v('sSession') };
   const errorBox=$('#studentSubmitError'), button=$('#studentSubmitBtn');
   const showError=message=>{ if(errorBox){ errorBox.textContent=message; errorBox.hidden=false; } toast(message); };
-  if(!authState.uid||!authState.email){ showError('Your Google sign-in expired. Please sign in again.'); return; }
   if(!data.fullName||!data.departmentId||!data.studentId||!data.year||!data.semester||!data.session){ showError('Please complete all required fields.'); return; }
-  if(button){ button.disabled=true; button.textContent='Saving profile…'; }
+  if(button){ button.disabled=true; button.textContent='Saving information…'; }
   try{
-    const existing=await window.brurFirestoreApi.getProfile(authState.uid);
-    if(existing){
-      if(existing.role!=='student'){
-        await window.brurFirebaseAuth.signOut();
-        openAuth('student');
-        showAuthFailure('Account already registered',new Error('This Google account is registered as a Teacher. Use Teacher sign-in or a different Google account.'));
-        return;
-      }
-      finishLogin(existing);
-      return;
-    }
-    await window.brurFirestoreApi.createProfile(data);
-    finishLogin(data);
+    if(!window.brurFirestoreApi) throw new Error('Firebase is still loading. Please try again.');
+    await window.brurFirestoreApi.saveStudentInfo(data);
+    renderStudentGoogle();
   }
-  catch(error){ showError('Could not save your profile to Firestore: '+authErrorMessage(error)); }
+  catch(error){ showError('Could not save your information to Firestore: '+authErrorMessage(error)); }
   finally{
-    if(button?.isConnected){ button.disabled=false; button.textContent='Submit — continue to dashboard'; }
+    if(button?.isConnected){ button.disabled=false; button.textContent='Submit information'; }
   }
 };
 

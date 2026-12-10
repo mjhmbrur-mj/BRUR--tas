@@ -73,6 +73,76 @@ service cloud.firestore {
         );
     }
 
+    function validStudentDetails() {
+      return request.resource.data.keys().hasAll([
+          'fullName', 'departmentId', 'studentId', 'year', 'semester',
+          'session', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 120
+        && validDepartment(request.resource.data.departmentId)
+        && request.resource.data.studentId is string
+        && request.resource.data.studentId.size() > 0
+        && request.resource.data.studentId.size() <= 40
+        && request.resource.data.year in [
+          '1st Year', '2nd Year', '3rd Year', '4th Year'
+        ]
+        && request.resource.data.semester in [
+          '1st Semester', '2nd Semester'
+        ]
+        && request.resource.data.session is string
+        && request.resource.data.session.size() > 0
+        && request.resource.data.session.size() <= 20
+        && request.resource.data.createdAt is int
+        && request.resource.data.updatedAt is int;
+    }
+
+    function validStudentInfo(uid) {
+      return signedInAs(uid)
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.resource.data.keys().hasOnly([
+          'fullName', 'departmentId', 'studentId', 'year', 'semester',
+          'session', 'status', 'createdAt', 'updatedAt'
+        ])
+        && validStudentDetails()
+        && request.resource.data.status == 'pending_google';
+    }
+
+    function linkingStudentInfo(uid) {
+      return signedInAs(uid)
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && resource.data.status == 'pending_google'
+        && request.resource.data.status == 'registered'
+        && validStudentDetails()
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.linkedAt is int
+        && request.resource.data.keys().hasOnly([
+          'fullName', 'departmentId', 'studentId', 'year', 'semester',
+          'session', 'status', 'createdAt', 'updatedAt', 'email',
+          'firebaseUid', 'linkedAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'email', 'firebaseUid', 'linkedAt'
+        ]);
+    }
+
+    function validRegisteredStudentInfo(uid) {
+      return signedInAs(uid)
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.resource.data.status == 'registered'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.linkedAt is int
+        && request.resource.data.keys().hasOnly([
+          'fullName', 'departmentId', 'studentId', 'year', 'semester',
+          'session', 'status', 'createdAt', 'updatedAt', 'email',
+          'firebaseUid', 'linkedAt'
+        ])
+        && validStudentDetails();
+    }
+
     match /profiles/{uid} {
       allow get: if signedInAs(uid);
       allow list: if false;
@@ -81,6 +151,25 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photo'])
         && validPhoto(request.resource.data.photo);
       allow delete: if false;
+    }
+
+    match /{collection}/{uid} {
+      allow get: if collection == 'students info' && signedInAs(uid);
+      allow list: if false;
+      allow create: if collection == 'students info'
+        && (
+          validStudentInfo(uid)
+          || validRegisteredStudentInfo(uid)
+        );
+      allow update: if collection == 'students info'
+        && (
+          validStudentInfo(uid)
+          || linkingStudentInfo(uid)
+        );
+      allow delete: if collection == 'students info'
+        && signedInAs(uid)
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && resource.data.status == 'pending_google';
     }
 
     match /{document=**} {
