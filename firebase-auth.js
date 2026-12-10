@@ -83,7 +83,9 @@ window.brurFirebaseAuth = {
     if (!window.brurFirebaseAuth.hasPendingStudentRedirect()) return null;
     try {
       const result = await getRedirectResult(auth);
-      return result ? getIdentity(result.user) : null;
+      if (result) return getIdentity(result.user);
+      await initialAuth;
+      return auth.currentUser ? getIdentity(auth.currentUser) : null;
     } finally {
       sessionStorage.removeItem(studentRedirectKey);
     }
