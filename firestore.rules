@@ -24,8 +24,8 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.keys().hasOnly([
           'role', 'email', 'firebaseUid', 'fullName', 'departmentId',
-          'studentId', 'year', 'semester', 'session', 'mobile',
-          'teacherId', 'photo', 'createdAt'
+          'studentId', 'year', 'semester', 'session', 'teacherId',
+          'photo', 'createdAt'
         ])
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() > 0
@@ -38,11 +38,11 @@ service cloud.firestore {
             request.resource.data.role == 'student'
             && request.resource.data.keys().hasOnly([
               'role', 'email', 'firebaseUid', 'fullName', 'departmentId',
-              'studentId', 'year', 'semester', 'session', 'mobile',
-              'photo', 'createdAt'
+              'studentId', 'year', 'semester', 'session', 'photo',
+              'createdAt'
             ])
             && request.resource.data.keys().hasAll([
-              'studentId', 'year', 'semester', 'session', 'mobile'
+              'studentId', 'year', 'semester', 'session'
             ])
             && request.resource.data.studentId is string
             && request.resource.data.studentId.size() > 0
@@ -56,8 +56,6 @@ service cloud.firestore {
             && request.resource.data.session is string
             && request.resource.data.session.size() > 0
             && request.resource.data.session.size() <= 20
-            && request.resource.data.mobile is string
-            && request.resource.data.mobile.matches('^01[3-9][0-9]{8}$')
           )
           ||
           (

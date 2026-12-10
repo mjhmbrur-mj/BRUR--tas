@@ -118,8 +118,9 @@ you cannot see any written feedback.
    No separate email verification or university email roster check is required.
 3. Complete the mandatory form: Full Name, Department (dropdown of 22),
    Student ID, Current Year (1st–4th), Current Semester (1st/2nd),
-   Session (e.g. `2023-24`), Mobile Number.
-4. Submit. Your department is now locked.
+   Session (e.g. `2023-24`).
+4. Submit to save your profile and open your dashboard. Only your profile
+   photo can be edited; your department is locked.
 5. Go to your department, open a teacher, pick a score 1–10, write
    Positive / Negative / Where to improve, and submit.
 6. Rules enforced: one rating per teacher per calendar year (2026),

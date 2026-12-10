@@ -542,7 +542,7 @@ function viewProfile(){
         <dt>Role</dt><dd>${isTeacher?'Teacher':'Student'}</dd>
         <dt>Department</dt><dd>${esc(deptById(u.departmentId)?.name||'')}</dd>
         ${isTeacher?`<dt>Designation</dt><dd>${esc(t?.designation||'')}</dd><dt>BRUR profile</dt><dd><a href="${esc(t?.profileUrl||'')}" target="_blank" rel="noopener">View on brur.ac.bd ↗</a></dd>`
-        :`<dt>Student ID</dt><dd>${esc(u.studentId||'')}</dd><dt>Year / Semester</dt><dd>${esc(u.year||'')} · ${esc(u.semester||'')}</dd><dt>Session</dt><dd>${esc(u.session||'')}</dd><dt>Mobile</dt><dd>${esc(u.mobile||'')}</dd>`}
+        :`<dt>Student ID</dt><dd>${esc(u.studentId||'')}</dd><dt>Year / Semester</dt><dd>${esc(u.year||'')} · ${esc(u.semester||'')}</dd><dt>Session</dt><dd>${esc(u.session||'')}</dd>`}
         <dt>Email</dt><dd>${esc(u.email)}</dd>
       </dl>
       <div style="margin-top:14px"><button class="btn danger" onclick="logout()">Log out</button></div>
@@ -614,6 +614,9 @@ function renderStudentGoogle(body){
   $('#authModal').hidden=false;
 }
 function authErrorMessage(error){
+  if(error?.code==='unavailable'||/client is offline/i.test(error?.message||'')){
+    return 'The browser cannot reach Cloud Firestore. Check your internet connection and confirm an active Firestore database exists in Firebase project brur-ats, then retry.';
+  }
   if(error?.code==='permission-denied'){
     return 'Firestore rules are blocking this request. Publish the project Firestore rules before using profiles.';
   }
@@ -653,22 +656,6 @@ window.studentGoogleNext=async function(){
   catch(error){ showAuthFailure('Google sign-in failed',error); return; }
 };
 async function completeStudentSignIn(identity){
-  let profile;
-  try{ profile=await window.brurFirestoreApi.getProfile(identity.uid); }
-  catch(error){
-    openAuth('student');
-    showAuthFailure('Could not check your Firestore profile',error);
-    return;
-  }
-  if(profile){
-    if(profile.role!=='student'){
-      await window.brurFirebaseAuth.signOut();
-      openAuth('student');
-      showAuthFailure('Account already registered',new Error('This Google account is registered as a Teacher. Use Teacher sign-in or a different Google account.'));
-      return;
-    }
-    finishLogin(profile); return;
-  }
   authState={ role:'student', email:identity.email, uid:identity.uid };
   renderStudentForm();
   $('#authModal').hidden=false;
@@ -683,17 +670,36 @@ function renderStudentForm(){
   <label>Current Year *</label><select id="sYear"><option value="">Select…</option><option>1st Year</option><option>2nd Year</option><option>3rd Year</option><option>4th Year</option></select>
   <label>Current Semester *</label><select id="sSem"><option value="">Select…</option><option>1st Semester</option><option>2nd Semester</option></select>
   <label>Session *</label><input id="sSession" placeholder="e.g. 2023-24">
-  <label>Mobile Number *</label><input id="sMobile" placeholder="e.g. 01XXXXXXXXX">
-  <div style="margin-top:16px"><button class="btn block" onclick="submitStudent()">Submit — start rating</button></div>`;
+  <p id="studentSubmitError" class="notice red" role="alert" hidden></p>
+  <div style="margin-top:16px"><button id="studentSubmitBtn" class="btn block" onclick="submitStudent()">Submit — continue to dashboard</button></div>`;
 }
 window.submitStudent=async function(){
   const v=id=>($('#'+id)?.value||'').trim();
-  const data={ role:'student', email:authState.email, firebaseUid:authState.uid, fullName:v('sName'), departmentId:v('sDept'), studentId:v('sId'), year:v('sYear'), semester:v('sSem'), session:v('sSession'), mobile:v('sMobile').replace(/[\s-]/g,''), photo:null, createdAt:Date.now() };
-  if(!data.fullName||!data.departmentId||!data.studentId||!data.year||!data.semester||!data.session||!data.mobile){ toast('Please fill in all fields.'); return; }
-  if(!/^01[3-9]\d{8}$/.test(data.mobile.replace(/[\s-]/g,''))){ toast('Please enter a valid Bangladeshi mobile number (01XXXXXXXXX).'); return; }
-  try{ await window.brurFirestoreApi.createProfile(data); }
-  catch(error){ toast('Could not save your profile to Firestore: '+authErrorMessage(error)); return; }
-  finishLogin(data);
+  const data={ role:'student', email:authState.email, firebaseUid:authState.uid, fullName:v('sName'), departmentId:v('sDept'), studentId:v('sId'), year:v('sYear'), semester:v('sSem'), session:v('sSession'), photo:null, createdAt:Date.now() };
+  const errorBox=$('#studentSubmitError'), button=$('#studentSubmitBtn');
+  const showError=message=>{ if(errorBox){ errorBox.textContent=message; errorBox.hidden=false; } toast(message); };
+  if(!authState.uid||!authState.email){ showError('Your Google sign-in expired. Please sign in again.'); return; }
+  if(!data.fullName||!data.departmentId||!data.studentId||!data.year||!data.semester||!data.session){ showError('Please complete all required fields.'); return; }
+  if(button){ button.disabled=true; button.textContent='Saving profile…'; }
+  try{
+    const existing=await window.brurFirestoreApi.getProfile(authState.uid);
+    if(existing){
+      if(existing.role!=='student'){
+        await window.brurFirebaseAuth.signOut();
+        openAuth('student');
+        showAuthFailure('Account already registered',new Error('This Google account is registered as a Teacher. Use Teacher sign-in or a different Google account.'));
+        return;
+      }
+      finishLogin(existing);
+      return;
+    }
+    await window.brurFirestoreApi.createProfile(data);
+    finishLogin(data);
+  }
+  catch(error){ showError('Could not save your profile to Firestore: '+authErrorMessage(error)); }
+  finally{
+    if(button?.isConnected){ button.disabled=false; button.textContent='Submit — continue to dashboard'; }
+  }
 };
 
 /* Teacher: pick listed teacher -> official email -> Google same email */
