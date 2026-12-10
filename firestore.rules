@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function validDepartment(departmentId) {
+      return departmentId in [
+        'bangla', 'english', 'history', 'economics', 'sociology',
+        'political-science', 'gender', 'mcj', 'public-admin', 'ais',
+        'management', 'marketing', 'finance', 'mis', 'mathematics',
+        'statistics', 'physics', 'chemistry', 'cse', 'eee', 'ges', 'dsm'
+      ];
+    }
+
+    function validPhoto(photo) {
+      return photo == null || (photo is string && photo.size() <= 700000);
+    }
+
+    function validProfile(uid) {
+      return signedInAs(uid)
+        && request.resource.data.firebaseUid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.keys().hasOnly([
+          'role', 'email', 'firebaseUid', 'fullName', 'departmentId',
+          'studentId', 'year', 'semester', 'session', 'mobile',
+          'teacherId', 'photo', 'createdAt'
+        ])
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 120
+        && validDepartment(request.resource.data.departmentId)
+        && validPhoto(request.resource.data.photo)
+        && request.resource.data.createdAt is int
+        && (
+          (
+            request.resource.data.role == 'student'
+            && request.resource.data.keys().hasOnly([
+              'role', 'email', 'firebaseUid', 'fullName', 'departmentId',
+              'studentId', 'year', 'semester', 'session', 'mobile',
+              'photo', 'createdAt'
+            ])
+            && request.resource.data.keys().hasAll([
+              'studentId', 'year', 'semester', 'session', 'mobile'
+            ])
+            && request.resource.data.studentId is string
+            && request.resource.data.studentId.size() > 0
+            && request.resource.data.studentId.size() <= 40
+            && request.resource.data.year in [
+              '1st Year', '2nd Year', '3rd Year', '4th Year'
+            ]
+            && request.resource.data.semester in [
+              '1st Semester', '2nd Semester'
+            ]
+            && request.resource.data.session is string
+            && request.resource.data.session.size() > 0
+            && request.resource.data.session.size() <= 20
+            && request.resource.data.mobile is string
+            && request.resource.data.mobile.matches('^01[3-9][0-9]{8}$')
+          )
+          ||
+          (
+            request.resource.data.role == 'teacher'
+            && request.auth.token.email_verified == true
+            && request.resource.data.keys().hasOnly([
+              'role', 'email', 'firebaseUid', 'fullName', 'departmentId',
+              'teacherId', 'photo', 'createdAt'
+            ])
+            && request.auth.token.email.matches('^[^@\\s]+@brur\\.ac\\.bd$')
+            && request.resource.data.teacherId is string
+            && request.resource.data.teacherId.size() > 0
+            && request.resource.data.teacherId.size() <= 100
+          )
+        );
+    }
+
+    match /profiles/{uid} {
+      allow get: if signedInAs(uid);
+      allow list: if false;
+      allow create: if validProfile(uid);
+      allow update: if signedInAs(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photo'])
+        && validPhoto(request.resource.data.photo);
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
