@@ -116,12 +116,27 @@ document.addEventListener('DOMContentLoaded', async ()=>{
   $('#authClose').onclick=closeAuth;
   $('#genericClose').onclick=()=>{ $('#genericModal').hidden=true; };
   $('#adminBtn').onclick=openAdmin;
+  const pendingStudentRedirect=window.brurFirebaseAuth?.hasPendingStudentRedirect();
   try{
-    const identity=await window.brurFirebaseAuth.getCurrentIdentity();
-    if(identity) cloudUser=await window.brurFirestoreApi.getProfile(identity.uid);
+    if(pendingStudentRedirect){
+      const identity=await window.brurFirebaseAuth.consumeStudentRedirectIdentity();
+      if(identity) await completeStudentSignIn(identity);
+      else{
+        openAuth('student');
+        showAuthFailure('Google sign-in failed',new Error('Google did not return a completed sign-in. Please try again.'));
+      }
+    }else{
+      const identity=await window.brurFirebaseAuth.getCurrentIdentity();
+      if(identity) cloudUser=await window.brurFirestoreApi.getProfile(identity.uid);
+    }
   }catch(error){
     console.error('Unable to load the Firebase profile.', error);
-    toast('Could not load your profile from Firestore. Check the Firestore security rules.');
+    if(pendingStudentRedirect){
+      openAuth('student');
+      showAuthFailure('Google sign-in failed',error);
+    }else{
+      toast('Could not load your profile from Firestore. Check the Firestore security rules.');
+    }
   }
   render();
 });
@@ -631,22 +646,33 @@ async function googleSignIn(){
   return window.brurFirebaseAuth.signInWithGoogle();
 }
 window.studentGoogleNext=async function(){
-  let identity;
-  try{ identity=await googleSignIn(); }
+  try{
+    if(!window.brurFirebaseAuth) throw new Error('Firebase is still loading. Please try again.');
+    await window.brurFirebaseAuth.signInStudentWithGoogleRedirect();
+  }
   catch(error){ showAuthFailure('Google sign-in failed',error); return; }
+};
+async function completeStudentSignIn(identity){
   let profile;
   try{ profile=await window.brurFirestoreApi.getProfile(identity.uid); }
-  catch(error){ showAuthFailure('Could not check your Firestore profile',error); return; }
+  catch(error){
+    openAuth('student');
+    showAuthFailure('Could not check your Firestore profile',error);
+    return;
+  }
   if(profile){
     if(profile.role!=='student'){
       await window.brurFirebaseAuth.signOut();
-      toast('This Google account is already registered as a Teacher.'); return;
+      openAuth('student');
+      showAuthFailure('Account already registered',new Error('This Google account is registered as a Teacher. Use Teacher sign-in or a different Google account.'));
+      return;
     }
     finishLogin(profile); return;
   }
   authState={ role:'student', email:identity.email, uid:identity.uid };
   renderStudentForm();
-};
+  $('#authModal').hidden=false;
+}
 function renderStudentForm(){
   const body=$('#authBody');
   body.innerHTML=`<h2>Complete your student profile</h2><p class="muted">All fields are mandatory. Your department will be locked after this.</p>

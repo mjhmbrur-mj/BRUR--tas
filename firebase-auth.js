@@ -1,22 +1,23 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithRedirect,
   signInWithPopup,
   signOut
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { doc, getDoc, getFirestore, setDoc, updateDoc } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyB1x3geaHCYU6IAfeK0ik7rCCkSPPWhWXU',
-  authDomain: 'brur-tas.firebaseapp.com',
-  databaseURL: 'https://brur-tas-default-rtdb.firebaseio.com',
-  projectId: 'brur-tas',
-  storageBucket: 'brur-tas.firebasestorage.app',
-  messagingSenderId: '978901929001',
-  appId: '1:978901929001:web:987979794b08eeff0d6038',
-  measurementId: 'G-SNV37EH775'
+  apiKey: 'AIzaSyCOQlNsPpX7gEDqI3gNmq4olVSQGPPvh3o',
+  authDomain: 'brur-ats.firebaseapp.com',
+  projectId: 'brur-ats',
+  storageBucket: 'brur-ats.firebasestorage.app',
+  messagingSenderId: '944170205568',
+  appId: '1:944170205568:web:5a1296689915d42b380165',
+  measurementId: 'G-SGGR4CXT1B'
 };
 
 const app = initializeApp(firebaseConfig);
@@ -24,6 +25,18 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+const studentRedirectKey = 'brurStudentGoogleRedirectPending';
+
+function getIdentity(user) {
+  if (!user?.email) {
+    throw new Error('Google did not provide an email address for this account.');
+  }
+  return {
+    email: user.email.trim().toLowerCase(),
+    uid: user.uid,
+    emailVerified: user.emailVerified
+  };
+}
 
 let resolveInitialAuth;
 const initialAuth = new Promise(resolve => { resolveInitialAuth = resolve; });
@@ -52,25 +65,34 @@ window.brurFirestoreApi = {
 window.brurFirebaseAuth = {
   async signInWithGoogle() {
     const result = await signInWithPopup(auth, googleProvider);
-    if (!result.user.email) {
-      throw new Error('Google did not provide an email address for this account.');
+    return getIdentity(result.user);
+  },
+  async signInStudentWithGoogleRedirect() {
+    sessionStorage.setItem(studentRedirectKey, 'true');
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (error) {
+      sessionStorage.removeItem(studentRedirectKey);
+      throw error;
     }
-
-    return {
-      email: result.user.email.trim().toLowerCase(),
-      uid: result.user.uid,
-      emailVerified: result.user.emailVerified
-    };
+  },
+  hasPendingStudentRedirect() {
+    return sessionStorage.getItem(studentRedirectKey) === 'true';
+  },
+  async consumeStudentRedirectIdentity() {
+    if (!window.brurFirebaseAuth.hasPendingStudentRedirect()) return null;
+    try {
+      const result = await getRedirectResult(auth);
+      return result ? getIdentity(result.user) : null;
+    } finally {
+      sessionStorage.removeItem(studentRedirectKey);
+    }
   },
   async getCurrentIdentity() {
     await initialAuth;
     const user = auth.currentUser;
     if (!user?.email) return null;
-    return {
-      email: user.email.trim().toLowerCase(),
-      uid: user.uid,
-      emailVerified: user.emailVerified
-    };
+    return getIdentity(user);
   },
   signOut() {
     return signOut(auth);
